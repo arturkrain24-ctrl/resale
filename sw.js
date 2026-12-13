@@ -1,6 +1,6 @@
 // Кэширует приложение, чтобы оно открывалось без интернета.
-const CACHE = 'resale-v4';
-const ASSETS = ['./', './index.html', './manifest.json', './icon-180.png', './icon-512.png'];
+const CACHE = 'resale-v5';
+const ASSETS = ['./', './index.html', './manifest.json', './icon2-180.png', './icon2-512.png'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(ASSETS)));

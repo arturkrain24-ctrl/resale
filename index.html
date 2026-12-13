@@ -9,7 +9,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="Перепродажа">
 <link rel="manifest" href="manifest.json">
-<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="apple-touch-icon" href="icon2-180.png">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Onest:wght@400;500;600;700;800&display=swap">
 <style>
 [hidden]{display:none!important}
@@ -169,6 +169,15 @@ textarea{width:100%;border:0;background:transparent;padding:11px 14px;font-size:
 .preview.neg{background:var(--neg-soft);color:var(--neg)}
 .preview small{display:block;font-weight:500;font-size:12px;opacity:.85}
 .info{background:var(--info-soft);color:var(--info);border-radius:14px;padding:11px 14px;font-size:14px;margin:0 0 16px}
+.thumb{flex:0 0 auto;width:42px;height:42px;border-radius:12px;object-fit:cover;background:var(--surface-2)}
+.photos{display:grid;grid-template-columns:repeat(auto-fill,minmax(72px,1fr));gap:8px;padding:12px}
+.ph{position:relative;aspect-ratio:1;border-radius:10px;overflow:hidden;background:var(--surface-2);border:0;padding:0}
+.ph img{width:100%;height:100%;object-fit:cover;display:block}
+.ph .x{position:absolute;top:4px;right:4px;width:24px;height:24px;border-radius:12px;border:0;background:rgba(0,0,0,.6);color:#fff;font-size:15px;line-height:24px;padding:0}
+.ph.addp{display:grid;place-items:center;color:var(--muted);font-size:13px;font-weight:600;border:1.5px dashed var(--line);background:none;text-align:center}
+.viewer{position:fixed;inset:0;background:#000;z-index:40;display:flex;align-items:center;justify-content:center;padding:env(safe-area-inset-top,0px) 0 env(safe-area-inset-bottom,0px)}
+.viewer img{max-width:100%;max-height:100%;object-fit:contain}
+.viewer button{position:absolute;top:calc(env(safe-area-inset-top,0px) + 12px);right:16px;border:0;border-radius:18px;background:rgba(255,255,255,.18);color:#fff;font-size:15px;font-weight:600;padding:8px 14px}
 .toast{position:fixed;left:50%;bottom:calc(84px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:12px;font-size:14px;font-weight:500;z-index:30;max-width:calc(100% - 32px);text-align:center}
 </style>
 </head>
@@ -178,7 +187,7 @@ textarea{width:100%;border:0;background:transparent;padding:11px 14px;font-size:
     <div><div class="eyebrow" id="eyebrow"></div><h1 id="title">Склад</h1></div>
     <button class="add" id="addBtn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg><span id="addLbl">Телефон</span></button>
   </div>
-  <input class="search" id="search" type="search" placeholder="Поиск: модель, IMEI, покупатель…" autocomplete="off">
+  <input class="search" id="search" type="search" placeholder="Поиск: модель, IMEI, номер телефона…" autocomplete="off">
 </header>
 <main id="main"></main>
 <nav id="nav">
@@ -195,6 +204,8 @@ textarea{width:100%;border:0;background:transparent;padding:11px 14px;font-size:
 
 <datalist id="models"></datalist>
 <datalist id="accNames"><option value="Кабель Lightning"><option value="Кабель USB-C"><option value="Блок 20W"><option value="Блок 35W"><option value="Чехол"><option value="Защитное стекло"><option value="Коробка"></datalist>
+<div class="viewer" id="viewer" hidden><img id="viewerImg" alt="Фото телефона"><button type="button" id="viewerClose">Закрыть</button></div>
+<input type="file" id="photoFile" accept="image/*" multiple hidden>
 <input type="file" id="importFile" accept=".json,application/json" hidden>
 
 <script>
@@ -226,6 +237,20 @@ const sub=i=>[i.memory,i.color].filter(Boolean).join(' · ');
 const signCls=n=>n>0?'pos':n<0?'neg':'zero';
 const signed=n=>(n>0?'+':n<0?'−':'')+fmt(Math.abs(n));
 const plural=(n,a,b,c)=>{n=Math.abs(n)%100;const m=n%10;return n>10&&n<20?c:m===1?a:m>=2&&m<=4?b:c};
+const digits=v=>String(v??'').replace(/\D/g,'');
+const normPhone=v=>{let d=digits(v);if(d.length===11&&d[0]==='8')d='7'+d.slice(1);if(d.length===10)d='7'+d;return d};
+const typePhone=v=>{let d=digits(v);if(!d)return '';if(d[0]==='8')d='7'+d.slice(1);else if(d[0]!=='7')d='7'+d;return fmtPhone(d.slice(0,11),true)};
+const fmtPhone=(v,raw)=>{const d=raw?String(v):normPhone(v);if(!d)return '';const r=d.slice(1);let o='+7';if(r.length)o+=' ('+r.slice(0,3);if(r.length>=3)o+=')';if(r.length>3)o+=' '+r.slice(3,6);if(r.length>6)o+='-'+r.slice(6,8);if(r.length>8)o+='-'+r.slice(8,10);return o};
+// photos in IndexedDB: 'full:<id>' and 'thumb:<id>'
+let dbp=null;
+function idb(){if(!dbp)dbp=new Promise((res,rej)=>{try{const r=indexedDB.open('resale-photos',1);r.onupgradeneeded=()=>r.result.createObjectStore('p');r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)}catch(e){rej(e)}});return dbp}
+async function pGet(k){try{const db=await idb();return await new Promise(res=>{const q=db.transaction('p').objectStore('p').get(k);q.onsuccess=()=>res(q.result||null);q.onerror=()=>res(null)})}catch(e){return null}}
+async function pPut(k,v){const db=await idb();return new Promise((res,rej)=>{const t=db.transaction('p','readwrite');t.objectStore('p').put(v,k);t.oncomplete=res;t.onerror=()=>rej(t.error)})}
+async function pDel(k){try{const db=await idb();await new Promise(res=>{const t=db.transaction('p','readwrite');t.objectStore('p').delete(k);t.oncomplete=res;t.onerror=res})}catch(e){}}
+const thumbCache={};
+async function thumbOf(pid){if(!(pid in thumbCache))thumbCache[pid]=await pGet('thumb:'+pid);return thumbCache[pid]}
+function shrink(file,max,q){return new Promise((res,rej)=>{const u=URL.createObjectURL(file);const im=new Image();im.onload=()=>{const k=Math.min(1,max/Math.max(im.width,im.height));const c=document.createElement('canvas');c.width=Math.round(im.width*k);c.height=Math.round(im.height*k);c.getContext('2d').drawImage(im,0,0,c.width,c.height);URL.revokeObjectURL(u);res(c.toDataURL('image/jpeg',q))};im.onerror=()=>{URL.revokeObjectURL(u);rej(new Error('не удалось открыть фото'))};im.src=u})}
+async function fillThumbs(){for(const el of main.querySelectorAll('[data-thumb]')){const t=await thumbOf(el.dataset.thumb);if(t){const img=document.createElement('img');img.className='thumb';img.alt='';img.src=t;el.replaceWith(img)}}}
 const cond=i=>{const c=String(i.condition??'');return c===''?'':/^\d+$/.test(c)?c+'/10':c};
 
 function badge(model){
@@ -237,6 +262,7 @@ function badge(model){
   else if(m){label=m.slice(0,3)}
   return `<span class="badge" style="--h:${h}">${esc(label)}</span>`;
 }
+const pic=i=>i.photos&&i.photos.length?`<span data-thumb="${esc(i.photos[0])}">${badge(i.model)}</span>`:badge(i.model);
 const accBadge=()=>`<span class="badge" style="--h:30">⚡︎</span>`;
 
 const $=s=>document.querySelector(s);
@@ -246,7 +272,14 @@ $('#models').innerHTML=MODELS.map(m=>`<option value="${m}">`).join('');
 let toastT;
 function toast(msg){let t=$('.toast');if(!t){t=document.createElement('div');t.className='toast';document.body.appendChild(t)}t.textContent=msg;t.hidden=false;clearTimeout(toastT);toastT=setTimeout(()=>t.hidden=true,2800)}
 
-function matches(i){if(!query)return true;const q=query.toLowerCase();return [i.model,i.memory,i.color,i.imei,i.imei2,i.note,i.source,i.buyer,i.kit,i.name,i.cat].some(v=>String(v||'').toLowerCase().includes(q))}
+function matches(i){
+  if(!query)return true;const q=query.toLowerCase();
+  if([i.model,i.memory,i.color,i.imei,i.imei2,i.note,i.source,i.buyer,i.kit,i.buyKit,i.name,i.cat,fmtPhone(i.sellerPhone),fmtPhone(i.buyerPhone)].some(v=>String(v||'').toLowerCase().includes(q)))return true;
+  let qd=digits(query);if(qd.length<3)return false;
+  const alts=[qd];if(qd[0]==='8'&&qd.length>1)alts.push('7'+qd.slice(1));if(qd.length===10)alts.push('7'+qd);
+  const hay=[digits(i.imei),digits(i.imei2),normPhone(i.sellerPhone),normPhone(i.buyerPhone),digits(i.buyer),digits(i.note)];
+  return hay.some(h=>h&&alts.some(a=>h.includes(a)));
+}
 
 // ---------- render ----------
 const TITLES={stock:['Склад','Телефон'],sold:['Продано','Телефон'],acc:['Аксессуары','Аксессуар'],exp:['Реклама и расходы','Расход'],stats:['Статистика','Телефон']};
@@ -256,6 +289,7 @@ function render(){
   $('#eyebrow').textContent=new Date().toLocaleDateString('ru-RU',{weekday:'long',day:'numeric',month:'long'});
   $('#search').hidden=tab==='stats';
   ({stock:renderStock,sold:renderSold,acc:renderAcc,exp:renderExp,stats:renderStats})[tab]();
+  fillThumbs();
 }
 
 function renderStock(){
@@ -264,7 +298,7 @@ function renderStock(){
   const avgAge=all.length?all.reduce((s,i)=>s+days(i.buyDate,today()),0)/all.length:0;
   let h=`<div class="strip"><div class="mini"><div class="k">На складе</div><div class="v">${all.length} шт</div></div><div class="mini"><div class="k">Вложено</div><div class="v">${fmt(all.reduce((s,i)=>s+cost(i),0))}</div></div></div>`;
   if(!list.length)h+=all.length?`<div class="empty">Ничего не найдено</div>`:`<div class="empty"><b>Склад пуст</b>Нажми «Телефон», чтобы добавить купленный айфон.</div>`;
-  else h+='<div class="list">'+list.map(i=>{const d=days(i.buyDate,today());return `<button type="button" class="item" data-id="${i.id}">${badge(i.model)}<div class="body"><div class="t">${esc(i.model)}${i.tradeFrom?'<span class="tag">из обмена</span>':''}</div><div class="s">${esc(sub(i))}${sub(i)?' · ':''}${dmy(i.buyDate)}${cond(i)?' · '+esc(cond(i)):''}${i.battery?' · АКБ '+esc(i.battery)+'%':''}</div></div><div class="r">${fmt(cost(i))}<div class="age ${d>14?'old':''}">${d} ${plural(d,'день','дня','дней')}</div></div></button>`}).join('')+'</div>';
+  else h+='<div class="list">'+list.map(i=>{const d=days(i.buyDate,today());return `<button type="button" class="item" data-id="${i.id}">${pic(i)}<div class="body"><div class="t">${esc(i.model)}${i.tradeFrom?'<span class="tag">из обмена</span>':''}</div><div class="s">${esc(sub(i))}${sub(i)?' · ':''}${dmy(i.buyDate)}${cond(i)?' · '+esc(cond(i)):''}${i.battery?' · АКБ '+esc(i.battery)+'%':''}${i.cycles?' · '+esc(i.cycles)+' цикл.':''}</div></div><div class="r">${fmt(cost(i))}<div class="age ${d>14?'old':''}">${d} ${plural(d,'день','дня','дней')}</div></div></button>`}).join('')+'</div>';
   if(all.length)h+=`<div class="note">В среднем телефон лежит ${Math.round(avgAge)} ${plural(Math.round(avgAge),'день','дня','дней')}. Красным отмечены те, что лежат дольше двух недель.</div>`;
   main.innerHTML=h;
 }
@@ -275,7 +309,7 @@ function renderSold(){
   const pr=all.reduce((s,i)=>s+profit(i),0);
   let h=`<div class="strip"><div class="mini"><div class="k">Продано всего</div><div class="v">${all.length} шт</div></div><div class="mini"><div class="k">Прибыль с продаж</div><div class="v ${signCls(pr)}">${signed(pr)}</div></div></div>`;
   if(!list.length)h+=all.length?`<div class="empty">Ничего не найдено</div>`:`<div class="empty"><b>Продаж пока нет</b>Открой телефон на складе и укажи цену продажи или нажми «Обмен».</div>`;
-  else h+='<div class="list">'+list.map(i=>{const p=profit(i);const pay=i.sellType==='trade'?'обмен':PAY[i.sellPay]||'';return `<button type="button" class="item" data-id="${i.id}">${badge(i.model)}<div class="body"><div class="t">${esc(i.model)}${i.memory?' · '+esc(i.memory):''}${i.sellType==='trade'?'<span class="tag">обмен</span>':''}</div><div class="s">${short(cost(i))} → ${short(num(i.sellPrice))} · ${dmy(i.sellDate)}${pay&&i.sellType!=='trade'?' · '+pay:''}${i.buyer?' · '+esc(i.buyer):''}</div></div><span class="pill ${signCls(p)}">${signed(p)}</span></button>`}).join('')+'</div>';
+  else h+='<div class="list">'+list.map(i=>{const p=profit(i);const pay=i.sellType==='trade'?'обмен':PAY[i.sellPay]||'';return `<button type="button" class="item" data-id="${i.id}">${pic(i)}<div class="body"><div class="t">${esc(i.model)}${i.memory?' · '+esc(i.memory):''}${i.sellType==='trade'?'<span class="tag">обмен</span>':''}</div><div class="s">${short(cost(i))} → ${short(num(i.sellPrice))} · ${dmy(i.sellDate)}${pay&&i.sellType!=='trade'?' · '+pay:''}${i.buyer?' · '+esc(i.buyer):''}</div></div><span class="pill ${signCls(p)}">${signed(p)}</span></button>`}).join('')+'</div>';
   main.innerHTML=h;
 }
 
@@ -388,6 +422,7 @@ const sel=(label,name,opts)=>`<label class="f"><span>${label}</span><select id="
 const payRow=(label,name)=>`<label class="f"><span>${label}</span><span class="seg" data-seg="${name}"><button type="button" data-v="cash">Нал</button><button type="button" data-v="kaspi">Kaspi</button></span><input type="hidden" id="f-${name}" name="${name}"></label>`;
 const group=(lbl,inner)=>`<div class="group"><div class="lbl">${lbl}</div><div class="fields">${inner}</div></div>`;
 const NUM='type="number" inputmode="numeric"';
+const TEL='type="tel" inputmode="tel" data-phone="1" placeholder="+7 (7__) ___-__-__"';
 const condOpts=[['',''],...Array.from({length:10},(_,i)=>[String(10-i),String(10-i)+' из 10'])];
 
 function openSheet(title,html,opts={}){
@@ -396,7 +431,7 @@ function openSheet(title,html,opts={}){
   overlay.hidden=false;document.body.style.overflow='hidden';form.scrollTop=0;
 }
 function closeSheet(){overlay.hidden=true;document.body.style.overflow='';sheet=null;form.innerHTML=''}
-function setVals(o){for(const el of form.elements){if(el.name&&o[el.name]!=null)el.value=o[el.name]}syncSegs()}
+function setVals(o){for(const el of form.elements){if(el.name&&o[el.name]!=null)el.value=el.dataset.phone?fmtPhone(o[el.name]):o[el.name]}syncSegs()}
 function getVals(){const d={};for(const el of form.elements)if(el.name)d[el.name]=el.value.trim();return d}
 function syncSegs(){form.querySelectorAll('.seg').forEach(s=>{const v=form.elements[s.dataset.seg].value;s.querySelectorAll('button').forEach(b=>b.classList.toggle('on',b.dataset.v===v))})}
 function armDelete(btn,fn){if(btn.dataset.armed){fn();return}btn.dataset.armed='1';btn.classList.add('armed');btn.textContent='Нажми ещё раз, чтобы удалить'}
@@ -411,14 +446,16 @@ function giftsHtml(){
 
 function phoneForm(id){
   const i=items.find(x=>x.id===id);
+  photoSel=(i?.photos||[]).slice();photoNew={};
   giftSel={};(i?.gifts||[]).forEach(g=>giftSel[g.accId]=(giftSel[g.accId]||0)+num(g.qty));
   const tradeInfo=i?.sellType==='trade'?`<div class="info">Отдан в обмен: зачли ${fmt(i.tradeVal)}, доплата ${signed(num(i.tradeExtra))}. Цена продажи = зачёт + доплата.</div>`:'';
   const fromInfo=i?.tradeFrom?`<div class="info">Получен в обмен. Цена покупки — сколько за него зачли.</div>`:'';
   const html=fromInfo+
-    group('Телефон',fld('Модель','model',`list="models" placeholder="iPhone 15 Pro"`)+sel('Память','memory',['','64 ГБ','128 ГБ','256 ГБ','512 ГБ','1 ТБ'])+fld('Цвет','color','placeholder="—"')+sel('Состояние','condition',condOpts)+fld('Батарея, %','battery',NUM+' placeholder="—"')+fld('IMEI 1','imei','inputmode="numeric" placeholder="—"')+fld('IMEI 2','imei2','inputmode="numeric" placeholder="—"'))+
-    group('Покупка',fld('Дата','buyDate','type="date"')+fld('Цена, ₸','buyPrice',NUM+' placeholder="0"')+(i?.tradeFrom?'':payRow('Оплата','buyPay'))+fld('Расходы, ₸','costs',NUM+' placeholder="ремонт, доставка"')+fld('Где купил','source','placeholder="OLX, знакомый…"'))+
+    group('Телефон',fld('Модель','model',`list="models" placeholder="iPhone 15 Pro"`)+sel('Память','memory',['','64 ГБ','128 ГБ','256 ГБ','512 ГБ','1 ТБ'])+fld('Цвет','color','placeholder="—"')+sel('Состояние','condition',condOpts)+fld('Батарея, %','battery',NUM+' placeholder="—"')+fld('Циклы АКБ','cycles',NUM+' placeholder="—"')+fld('IMEI 1','imei','inputmode="numeric" placeholder="—"')+fld('IMEI 2','imei2','inputmode="numeric" placeholder="—"'))+
+    `<div class="group"><div class="lbl">Фото</div><div class="fields"><div class="photos" id="photos"></div></div></div>`+
+    group('Покупка',fld('Дата','buyDate','type="date"')+fld('Цена, ₸','buyPrice',NUM+' placeholder="0"')+(i?.tradeFrom?'':payRow('Оплата','buyPay'))+fld('Расходы, ₸','costs',NUM+' placeholder="ремонт, доставка"')+fld('Комплект','buyKit','placeholder="коробка, чек, кабель…"')+fld('Где купил','source','placeholder="OLX, знакомый…"')+fld('Тел. продавца','sellerPhone',TEL))+
     tradeInfo+
-    group('Продажа',fld('Дата','sellDate','type="date"')+fld('Цена, ₸','sellPrice',NUM+` placeholder="ещё не продан" ${i?.sellType==='trade'?'readonly':''}`)+(i?.sellType==='trade'?'':payRow('Оплата','sellPay'))+fld('Кому продал','buyer','placeholder="имя, телефон"')+fld('Комплект','kit','placeholder="коробка, чек…"'))+
+    group('Продажа',fld('Дата','sellDate','type="date"')+fld('Цена, ₸','sellPrice',NUM+` placeholder="ещё не продан" ${i?.sellType==='trade'?'readonly':''}`)+(i?.sellType==='trade'?'':payRow('Оплата','sellPay'))+fld('Кому продал','buyer','placeholder="имя"')+fld('Тел. покупателя','buyerPhone',TEL)+fld('Комплект','kit','placeholder="коробка, чек…"'))+
     `<div class="group"><div class="lbl">Аксессуары в подарок</div><div class="fields" id="gifts">${giftsHtml()}</div></div>`+
     `<div class="preview" id="preview" hidden></div>`+
     `<div class="group"><div class="lbl">Заметка</div><div class="fields"><textarea id="f-note" name="note" placeholder="Дефекты, детали сделки…"></textarea></div></div>`+
@@ -428,7 +465,14 @@ function phoneForm(id){
   setVals(i||{buyDate:today(),buyPay:'cash',sellPay:'cash'});
   if(i&&!i.buyPay&&form.elements.buyPay)form.elements.buyPay.value='cash';
   if(i&&!i.sellPay&&form.elements.sellPay)form.elements.sellPay.value='cash';
-  syncSegs();updatePreview();
+  syncSegs();updatePreview();renderPhotos();
+}
+let photoSel=[],photoNew={};
+async function renderPhotos(){
+  const box=$('#photos');if(!box)return;
+  const parts=[];for(const pid of photoSel){const t=photoNew[pid]?.thumb||await thumbOf(pid);parts.push(`<div class="ph"><button type="button" class="ph" data-view="${esc(pid)}" style="width:100%;height:100%"><img src="${t||''}" alt="Фото"></button><button type="button" class="x" data-rmphoto="${esc(pid)}" aria-label="Удалить фото">×</button></div>`)}
+  if(photoSel.length<5)parts.push(`<button type="button" class="ph addp" id="addPhoto">+ Фото</button>`);
+  if($('#photos'))$('#photos').innerHTML=parts.join('');
 }
 
 function updatePreview(){
@@ -444,6 +488,7 @@ function updatePreview(){
 function savePhone(){
   const d=getVals(), id=sheet.id, old=items.find(x=>x.id===id);
   if(!d.model){toast('Укажи модель');return}
+  d.sellerPhone=normPhone(d.sellerPhone);d.buyerPhone=normPhone(d.buyerPhone);
   if(d.buyPrice===''){toast('Укажи цену покупки');return}
   if(!d.buyDate)d.buyDate=today();
   if(d.sellPrice!==''&&!d.sellDate)d.sellDate=today();
@@ -455,8 +500,12 @@ function savePhone(){
   d.gifts=Object.entries(giftSel).filter(([,q])=>q>0).map(([aid,q])=>{const a=acc.find(x=>x.id===aid);a.qty=num(a.qty)-q;return {accId:aid,name:a.name,qty:q,unit:num(a.unit)}});
   if(d.sellDate===''&&d.sellPrice==='')d.gifts.length&&toast('Аксессуары списаны, хотя телефон ещё не продан');
   const wasSold=old&&isSold(old);
+  const removed=(old?.photos||[]).filter(p=>!photoSel.includes(p));
+  d.photos=photoSel.slice();
+  const pending=Object.entries(photoNew).filter(([pid])=>photoSel.includes(pid));
   if(old)Object.assign(old,d);else items.push({id:uid(),...d});
   saveAll();closeSheet();render();
+  (async()=>{try{for(const [pid,v] of pending){await pPut('full:'+pid,v.full);await pPut('thumb:'+pid,v.thumb);thumbCache[pid]=v.thumb}for(const pid of removed){await pDel('full:'+pid);await pDel('thumb:'+pid);delete thumbCache[pid]}render()}catch(e){toast('Фото не сохранились: '+e.message)}})();
   const now=old||items[items.length-1];
   toast(isSold(now)&&!wasSold?`Продано, прибыль ${signed(profit(now))}`:'Сохранено');
 }
@@ -464,8 +513,8 @@ function savePhone(){
 function tradeForm(id){
   const g=items.find(x=>x.id===id);
   const html=`<div class="info">Отдаёшь <b>${esc(g.model)}${g.memory?' · '+esc(g.memory):''}</b> (закуп ${fmt(cost(g))}). Он уйдёт в «Продано», а полученный телефон встанет на склад.</div>`+
-    group('Сделка',fld('Дата','date','type="date"')+fld('Кому','buyer','placeholder="имя, телефон"'))+
-    group('Получаю телефон',fld('Модель','model',`list="models" placeholder="iPhone 13"`)+sel('Память','memory',['','64 ГБ','128 ГБ','256 ГБ','512 ГБ','1 ТБ'])+fld('Цвет','color','placeholder="—"')+sel('Состояние','condition',condOpts)+fld('Батарея, %','battery',NUM+' placeholder="—"')+fld('IMEI 1','imei','inputmode="numeric" placeholder="—"')+fld('IMEI 2','imei2','inputmode="numeric" placeholder="—"')+fld('Зачли за него, ₸','val',NUM+' placeholder="0"'))+
+    group('Сделка',fld('Дата','date','type="date"')+fld('Кому','buyer','placeholder="имя"')+fld('Телефон','buyerPhone',TEL))+
+    group('Получаю телефон',fld('Модель','model',`list="models" placeholder="iPhone 13"`)+sel('Память','memory',['','64 ГБ','128 ГБ','256 ГБ','512 ГБ','1 ТБ'])+fld('Цвет','color','placeholder="—"')+sel('Состояние','condition',condOpts)+fld('Батарея, %','battery',NUM+' placeholder="—"')+fld('Циклы АКБ','cycles',NUM+' placeholder="—"')+fld('IMEI 1','imei','inputmode="numeric" placeholder="—"')+fld('IMEI 2','imei2','inputmode="numeric" placeholder="—"')+fld('Комплект','buyKit','placeholder="коробка, чек…"')+fld('Зачли за него, ₸','val',NUM+' placeholder="0"'))+
     group('Доплата',`<label class="f"><span>Кто доплатил</span><span class="seg" data-seg="dir"><button type="button" data-v="in">Мне</button><button type="button" data-v="out">Я</button><button type="button" data-v="none">Без</button></span><input type="hidden" id="f-dir" name="dir"></label>`+fld('Сумма, ₸','extra',NUM+' placeholder="0"')+payRow('Оплата','pay'))+
     `<div class="preview" id="tpreview" hidden></div>`;
   openSheet('Обмен',html,{kind:'trade',id});
@@ -483,8 +532,8 @@ function saveTrade(){
   if(!d.model){toast('Укажи модель полученного телефона');return}
   if(d.val===''){toast('Укажи, за сколько зачли полученный телефон');return}
   const date=d.date||today(), ex=tradeExtra(d), nid=uid();
-  Object.assign(g,{sellDate:date,sellPrice:String(num(d.val)+ex),sellType:'trade',sellPay:d.pay,tradeVal:num(d.val),tradeExtra:ex,tradeFor:nid,buyer:d.buyer});
-  items.push({id:nid,model:d.model,memory:d.memory,color:d.color,condition:d.condition,battery:d.battery,imei:d.imei,imei2:d.imei2,buyDate:date,buyPrice:String(num(d.val)),buyPay:'trade',source:'Обмен на '+g.model,tradeFrom:g.id,sellDate:'',sellPrice:'',note:''});
+  Object.assign(g,{sellDate:date,sellPrice:String(num(d.val)+ex),sellType:'trade',sellPay:d.pay,tradeVal:num(d.val),tradeExtra:ex,tradeFor:nid,buyer:d.buyer,buyerPhone:normPhone(d.buyerPhone)});
+  items.push({id:nid,model:d.model,memory:d.memory,color:d.color,condition:d.condition,battery:d.battery,cycles:d.cycles,imei:d.imei,imei2:d.imei2,buyKit:d.buyKit,sellerPhone:normPhone(d.buyerPhone),buyDate:date,buyPrice:String(num(d.val)),buyPay:'trade',source:'Обмен на '+g.model,tradeFrom:g.id,sellDate:'',sellPrice:'',note:''});
   saveAll();closeSheet();render();toast(`Обмен сохранён, прибыль ${signed(profit(g))}`);
 }
 
@@ -528,6 +577,7 @@ function deleteCurrent(){
     (i.gifts||[]).forEach(g=>{const a=acc.find(x=>x.id===g.accId);if(a)a.qty=num(a.qty)+num(g.qty)});
     if(i.tradeFrom){const g=items.find(x=>x.id===i.tradeFrom);if(g)g.tradeFor=''}
     if(i.tradeFor){const r=items.find(x=>x.id===i.tradeFor);if(r)r.tradeFrom=''}
+    (i.photos||[]).forEach(pid=>{pDel('full:'+pid);pDel('thumb:'+pid)});
     items=items.filter(x=>x.id!==id);
   }
   if(kind==='acc')acc=acc.filter(x=>x.id!==id);
@@ -539,6 +589,9 @@ form.addEventListener('click',e=>{
   const b=e.target.closest('button');if(!b)return;
   if(b.id==='cancel')return closeSheet();
   if(b.id==='delBtn')return armDelete(b,deleteCurrent);
+  if(b.id==='addPhoto')return $('#photoFile').click();
+  if(b.dataset.rmphoto){photoSel=photoSel.filter(p=>p!==b.dataset.rmphoto);return renderPhotos()}
+  if(b.dataset.view){const pid=b.dataset.view;return (async()=>{const f=photoNew[pid]?.full||await pGet('full:'+pid);if(f){$('#viewerImg').src=f;$('#viewer').hidden=false}})()}
   if(b.id==='tradeBtn'){const id=sheet.id;return tradeForm(id)}
   const seg=b.closest('.seg');if(seg){form.elements[seg.dataset.seg].value=b.dataset.v;syncSegs();if(sheet.kind==='trade')updateTrade();return}
   if(b.dataset.gift){const id=b.dataset.gift,a=acc.find(x=>x.id===id);const back=(items.find(x=>x.id===sheet.id)?.gifts||[]).filter(g=>g.accId===id).reduce((s,g)=>s+num(g.qty),0);
@@ -546,10 +599,16 @@ form.addEventListener('click',e=>{
     if((giftSel[id]||0)>=max&&b.dataset.d==='1')toast('Больше нет на складе');
     $('#gifts').innerHTML=giftsHtml();updatePreview()}
 });
-form.addEventListener('input',()=>{if(!sheet)return;if(sheet.kind==='phone')updatePreview();if(sheet.kind==='trade')updateTrade()});
-form.addEventListener('change',e=>{if(sheet?.kind==='phone'&&e.target.name==='sellPrice'&&e.target.value!==''&&!form.elements.sellDate.value)form.elements.sellDate.value=today()});
+form.addEventListener('input',e=>{if(e.target.dataset?.phone&&!String(e.inputType||'').startsWith('delete')){const d=digits(e.target.value);e.target.value=d.length?typePhone(e.target.value):''}if(!sheet)return;if(sheet.kind==='phone')updatePreview();if(sheet.kind==='trade')updateTrade()});
+form.addEventListener('change',e=>{if(e.target.dataset?.phone)e.target.value=fmtPhone(e.target.value);if(sheet?.kind==='phone'&&e.target.name==='sellPrice'&&e.target.value!==''&&!form.elements.sellDate.value)form.elements.sellDate.value=today()});
 form.addEventListener('submit',e=>{e.preventDefault();if(!sheet)return;({phone:savePhone,trade:saveTrade,acc:saveAcc,exp:saveExp})[sheet.kind]()});
 overlay.addEventListener('click',e=>{if(e.target===overlay)closeSheet()});
+$('#photoFile').addEventListener('change',async e=>{
+  const files=[...e.target.files].slice(0,5-photoSel.length);e.target.value='';
+  for(const f of files){try{const full=await shrink(f,1600,.75),thumb=await shrink(f,240,.7),pid=uid();photoNew[pid]={full,thumb};photoSel.push(pid)}catch(err){toast('Не удалось добавить фото: '+err.message)}}
+  renderPhotos();
+});
+$('#viewerClose').onclick=()=>{$('#viewer').hidden=true;$('#viewerImg').src=''};
 $('#addBtn').onclick=()=>tab==='acc'?accForm():tab==='exp'?expForm():phoneForm();
 
 document.querySelector('#nav').addEventListener('click',e=>{const b=e.target.closest('button');if(b){tab=b.dataset.tab;window.scrollTo(0,0);render()}});
@@ -562,7 +621,7 @@ main.addEventListener('click',e=>{
   const c=e.target.closest('.chip');
   if(c?.dataset.p){period=c.dataset.p;return render()}
   if(c?.dataset.ms){modelSort=c.dataset.ms;return render()}
-  if(e.target.id==='expJson')return shareFile(`perepr-backup-${today()}.json`,JSON.stringify({app:'resale',version:2,items,acc,exps},null,1),'application/json');
+  if(e.target.id==='expJson')return (async()=>{const photos={};for(const i of items)for(const pid of i.photos||[]){const f=await pGet('full:'+pid),t=await pGet('thumb:'+pid);if(f)photos[pid]={f,t}}shareFile(`perepr-backup-${today()}.json`,JSON.stringify({app:'resale',version:3,items,acc,exps,photos}),'application/json')})();
   if(e.target.id==='expCsv')return exportCsv();
   if(e.target.id==='impJson')return $('#importFile').click();
 });
@@ -576,9 +635,9 @@ async function shareFile(fname,content,type){
   toast('Если файл не сохранился, открой приложение с экрана «Домой»');
 }
 function exportCsv(){
-  const cols=[['model','Модель'],['memory','Память'],['color','Цвет'],['condition','Состояние'],['battery','Батарея %'],['imei','IMEI 1'],['imei2','IMEI 2'],['buyDate','Дата покупки'],['buyPrice','Цена покупки'],['buyPay','Оплата покупки'],['costs','Расходы'],['source','Где купил'],['sellDate','Дата продажи'],['sellPrice','Цена продажи'],['sellPay','Оплата продажи'],['type','Тип'],['buyer','Кому продал'],['kit','Комплект'],['gifts','Аксессуары'],['giftCost','Стоимость аксессуаров'],['profit','Прибыль'],['days','Дней до продажи'],['note','Заметка']];
+  const cols=[['model','Модель'],['memory','Память'],['color','Цвет'],['condition','Состояние'],['battery','Батарея %'],['cycles','Циклы АКБ'],['imei','IMEI 1'],['imei2','IMEI 2'],['buyDate','Дата покупки'],['buyPrice','Цена покупки'],['buyPay','Оплата покупки'],['costs','Расходы'],['buyKit','Комплект при покупке'],['source','Где купил'],['sellerPhone','Тел. продавца'],['sellDate','Дата продажи'],['sellPrice','Цена продажи'],['sellPay','Оплата продажи'],['type','Тип'],['buyer','Кому продал'],['buyerPhone','Тел. покупателя'],['kit','Комплект при продаже'],['gifts','Аксессуары'],['giftCost','Стоимость аксессуаров'],['profit','Прибыль'],['days','Дней до продажи'],['note','Заметка']];
   const q=v=>{v=String(v??'');return /[;"\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v};
-  const val=(i,k)=>k==='profit'?(isSold(i)?profit(i):''):k==='days'?(isSold(i)?days(i.buyDate,i.sellDate):''):k==='buyPay'||k==='sellPay'?(PAY[i[k]]||''):k==='type'?(i.sellType==='trade'?'Обмен':isSold(i)?'Продажа':''):k==='gifts'?(i.gifts||[]).map(g=>g.name+' ×'+g.qty).join(', '):k==='giftCost'?(giftCost(i)||''):i[k];
+  const val=(i,k)=>k==='profit'?(isSold(i)?profit(i):''):k==='days'?(isSold(i)?days(i.buyDate,i.sellDate):''):k==='buyPay'||k==='sellPay'?(PAY[i[k]]||''):k==='type'?(i.sellType==='trade'?'Обмен':isSold(i)?'Продажа':''):k==='gifts'?(i.gifts||[]).map(g=>g.name+' ×'+g.qty).join(', '):k==='giftCost'?(giftCost(i)||''):k==='sellerPhone'||k==='buyerPhone'?fmtPhone(i[k]):i[k];
   const rows=items.map(i=>cols.map(([k])=>q(val(i,k))).join(';'));
   shareFile(`perepr-${today()}.csv`,'﻿'+[cols.map(c=>c[1]).join(';'),...rows].join('\n'),'text/csv');
 }
@@ -590,6 +649,7 @@ $('#importFile').addEventListener('change',async e=>{
     if(!src||!Array.isArray(src.items))throw new Error('неверный формат');
     const merge=(cur,inc,ok)=>{const m=new Map(cur.map(x=>[x.id,x]));let added=0;(inc||[]).forEach(x=>{if(x&&x.id&&ok(x)){if(!m.has(x.id))added++;m.set(x.id,x)}});return [[...m.values()],added]};
     let a1,a2,a3;[items,a1]=merge(items,src.items,x=>x.model);[acc,a2]=merge(acc,src.acc,x=>x.name);[exps,a3]=merge(exps,src.exps,x=>x.amount!=null);
+    for(const [pid,v] of Object.entries(src.photos||{})){try{if(v&&v.f){await pPut('full:'+pid,v.f);await pPut('thumb:'+pid,v.t||v.f);thumbCache[pid]=v.t||v.f}}catch(e){}}
     saveAll();render();toast(`Загружено новых: телефонов ${a1}, аксессуаров ${a2}, расходов ${a3}`);
   }catch(err){toast('Не удалось загрузить файл: '+err.message)}
 });
